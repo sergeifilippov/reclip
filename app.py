@@ -29,11 +29,44 @@ def parse_ytdlp_json(stdout):
     raise ValueError("yt-dlp returned no data")
 
 
+APPLE_VIDEO_CODECS = {"h264", "hevc"}
+APPLE_AUDIO_CODECS = {"aac", "mp3", "alac"}
+
+
+def make_apple_compatible(path):
+    """QuickTime and iOS only play H.264/HEVC with AAC in MP4. Sites often
+    serve VP9/AV1/Opus, so re-encode only the streams that need it."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "csv=p=0", path],
+        capture_output=True, text=True, check=True,
+    )
+    streams = [line.split(",")[:2] for line in probe.stdout.split()]
+    video = next((name for name, kind in streams if kind == "video"), None)
+    audio = next((name for name, kind in streams if kind == "audio"), None)
+    video_ok = video is None or video in APPLE_VIDEO_CODECS
+    audio_ok = audio is None or audio in APPLE_AUDIO_CODECS
+    if video_ok and audio_ok and video != "hevc":
+        return
+
+    video_args = ["-c:v", "copy"] if video_ok else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    if video == "hevc":
+        video_args += ["-tag:v", "hvc1"]  # QuickTime ignores HEVC tagged hev1
+    audio_args = ["-c:a", "copy"] if audio_ok else ["-c:a", "aac", "-b:a", "192k"]
+    converted = path + ".apple.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", path, "-map", "0:v:0?", "-map", "0:a:0?",
+         *video_args, *audio_args, "-movflags", "+faststart", converted],
+        capture_output=True, text=True, check=True, timeout=1800,
+    )
+    os.replace(converted, path)
+
+
 def run_download(job_id, url, format_choice, format_id):
     job = jobs[job_id]
     out_template = os.path.join(DOWNLOAD_DIR, f"{job_id}.%(ext)s")
 
-    cmd = ["yt-dlp", "--no-playlist", "-o", out_template]
+    # Prefer H.264 + AAC so most downloads need no re-encode for Apple players.
+    cmd = ["yt-dlp", "--no-playlist", "-o", out_template, "-S", "res,vcodec:h264,acodec:aac"]
 
     if format_choice == "audio":
         cmd += ["-x", "--audio-format", "mp3"]
@@ -63,6 +96,7 @@ def run_download(job_id, url, format_choice, format_id):
         else:
             target = [f for f in files if f.endswith(".mp4")]
             chosen = target[0] if target else files[0]
+            make_apple_compatible(chosen)
 
         for f in files:
             if f != chosen:
@@ -114,8 +148,10 @@ def get_info():
         for f in info.get("formats", []):
             height = f.get("height")
             if height and f.get("vcodec", "none") != "none":
-                tbr = f.get("tbr") or 0
-                if height not in best_by_height or tbr > (best_by_height[height].get("tbr") or 0):
+                # Prefer H.264 per resolution (plays on Apple devices without re-encode), then bitrate.
+                rank = (f.get("vcodec", "").startswith("avc1"), f.get("tbr") or 0)
+                current = best_by_height.get(height)
+                if current is None or rank > (current.get("vcodec", "").startswith("avc1"), current.get("tbr") or 0):
                     best_by_height[height] = f
 
         formats = []
