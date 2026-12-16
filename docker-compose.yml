@@ -7,6 +7,8 @@ services:
       - "8899:8899"
     volumes:
       - reclip-downloads:/app/downloads
+    environment:
+      - RECLIP_RETENTION_DAYS=7  # delete downloads older than this; 0 disables
     restart: unless-stopped
 
 volumes:

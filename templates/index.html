@@ -405,6 +405,7 @@
       Vimeo &middot; Twitch &middot; Dailymotion &middot; SoundCloud &middot; Loom &middot; Streamable<br>
       Pinterest &middot; Tumblr &middot; Threads &middot; LinkedIn &middot; 1000+ more
     </div>
+    {% if retention_days %}<p class="hint" style="text-align: center; padding-top: 15px;">FYI: Downloads are automatically deleted from the server after {{ retention_days }} day{{ "" if retention_days == "1" else "s" }}.</p>{% else %}<p class="hint" style="text-align: center; padding-top: 15px;">Warning: Automatic cleanup is off, so downloads stay on the server and the downloads folder may run out of space.</p>{% endif %}
   </div>
 
   <script>
