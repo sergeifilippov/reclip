@@ -36,6 +36,8 @@ Or with Docker:
 docker build -t reclip . && docker run -p 8899:8899 reclip
 ```
 
+Downloads older than `RECLIP_RETENTION_DAYS` (default `7`) are deleted at startup and then hourly. Set it to `0` to keep files forever.
+
 ## Usage
 
 1. Paste one or more video URLs into the input box

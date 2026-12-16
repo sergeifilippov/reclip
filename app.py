@@ -3,6 +3,7 @@ import uuid
 import glob
 import json
 import subprocess
+import time
 import threading
 from flask import Flask, request, jsonify, send_file, render_template
 
@@ -11,6 +12,37 @@ DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 jobs = {}
+
+RETENTION_DAYS = float(os.environ.get("RECLIP_RETENTION_DAYS", "7"))  # 0 disables cleanup
+CLEANUP_INTERVAL_SECONDS = 3600
+
+
+def cleanup_downloads():
+    """Delete downloaded files older than RETENTION_DAYS."""
+    cutoff = time.time() - RETENTION_DAYS * 86400
+    for entry in os.scandir(DOWNLOAD_DIR):
+        if entry.is_file() and entry.stat().st_mtime < cutoff:
+            try:
+                os.remove(entry.path)
+                print(f"cleanup: removed {entry.name}", flush=True)
+            except OSError as error:
+                print(f"cleanup: could not remove {entry.name}: {error}", flush=True)
+
+
+def cleanup_loop():
+    # Runs at startup and hourly; the container rarely restarts, so startup alone is not enough.
+    while True:
+        try:
+            cleanup_downloads()
+        except Exception as error:
+            print(f"cleanup: failed: {error}", flush=True)
+        time.sleep(CLEANUP_INTERVAL_SECONDS)
+
+
+if RETENTION_DAYS > 0:
+    threading.Thread(target=cleanup_loop, daemon=True).start()
+else:
+    print("cleanup: WARNING: RECLIP_RETENTION_DAYS is 0, downloads are never deleted and the disk may fill up", flush=True)
 
 
 def parse_ytdlp_json(stdout):
@@ -125,7 +157,7 @@ def run_download(job_id, url, format_choice, format_id):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", retention_days=f"{RETENTION_DAYS:g}" if RETENTION_DAYS > 0 else None)  # None: cleanup off, page shows a disk-space warning
 
 
 @app.route("/api/info", methods=["POST"])
@@ -237,6 +269,8 @@ def download_file(job_id):
     job = jobs.get(job_id)
     if not job or job["status"] != "done":
         return jsonify({"error": "File not ready"}), 404
+    if not os.path.exists(job["file"]):
+        return jsonify({"error": "File expired and was cleaned up"}), 410
     return send_file(job["file"], as_attachment=True, download_name=job["filename"])
 
 
